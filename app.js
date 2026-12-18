@@ -7,7 +7,7 @@ const valid=k=>/^\d{4}-\d\d-\d\d$/.test(k)&&date(parse(k))===k
 function check(s){
  if(s?.version!==1||typeof s.name!=='string'||s.name.length>12||!s.days||typeof s.days!=='object'||Array.isArray(s.days)||!Array.isArray(s.awards))throw Error()
  for(const [k,n] of Object.entries(s.days))if(!valid(k)||!Number.isSafeInteger(n)||n<0)throw Error()
- if(s.awards.some(d=>typeof d!=='string'||!valid(d))||s.awards.length!==Math.floor(Object.keys(s.days).length/10))throw Error()
+ if(!Number.isSafeInteger(Object.values(s.days).reduce((x,y)=>x+y,0))||s.awards.some(d=>typeof d!=='string'||!valid(d))||s.awards.length!==Math.floor(Object.keys(s.days).length/10))throw Error()
  return {version:1,name:s.name,days:s.days,awards:s.awards}
 }
 let state={version:1,name:'',days:{},awards:[]}, raw=null,broken=false
@@ -25,15 +25,20 @@ function commit(s,restore=false){
  const value=JSON.stringify(check(s));localStorage.setItem(key,value);raw=value;state=s;broken=false;modal.close();render();return true
  }catch{alert('保存できませんでした。空き容量やブラウザの設定をご確認ください。');return false}
 }
+let shelfPage=0,bookTimer
+const totalBooks=()=>Object.values(state.days).reduce((sum,n)=>sum+n,0)
 function record(k,n){
  if(k>today()||!valid(k))return alert('日付を確認してください。')
+ const before=totalBooks(),after=before-(state.days[k]||0)+(n||0)
+ if(!Number.isSafeInteger(after))return alert("冊数をご確認ください。")
  const days={...state.days}
  if(n===null)delete days[k];else days[k]=n
  const count=Math.floor(Object.keys(days).length/10),awards=state.awards.slice(0,count),won=count>awards.length
  if(won)awards.push(today())
  if(count<state.awards.length&&!confirm('この訂正で、最後のたからものは未獲得に戻ります。訂正しますか？'))return
  if(commit({...state,days,awards})){
- if(won)gift(count-1)
+ if(after>before)bookParty(before,after,won?count-1:null)
+ else if(won)gift(count-1)
  else toast(n===null?'きろくを なおしたよ':n?'📚 このひは '+n+'さつ！':'💎 いっしょに よめたね！')
  }
 }
@@ -52,11 +57,13 @@ function render(){
  while(state.days[date(c)]!==undefined){streak++;c.setDate(c.getDate()-1)}
  $('streak').textContent=streak?'いま '+streak+'にち つづいているよ':'すこしだけでも いいよ'
  if(page==='calendar')calendar()
+ if(page==="shelf")paintShelf()
  if(page==='collection')collection()
  if(page==='settings')$('name').value=state.name
 }
 function go(id){
  page=id
+ if(id==="shelf")shelfPage=Math.floor(Math.max(0,totalBooks()-1)/50)
  if(id==='collection')round=Math.floor(Math.max(0,state.awards.length-1)/10)
  if(id==='calendar')month=parse(today())
  document.querySelectorAll('section').forEach(s=>s.hidden=s.id!==id)
@@ -129,6 +136,80 @@ $('file').onchange=async e=>{
 function refresh(){if(today()!==day){if(page==='calendar')month=parse(today());render()}}
 setInterval(refresh,15000);window.addEventListener('pageshow',refresh);document.addEventListener('visibilitychange',refresh)
 window.addEventListener('storage',e=>{if(e.key===key){modal.close();load();render()}})
-go('home')
+initShelf();go("home")
 $('offline').textContent='オフラインの準備中です。オンラインで開いてください。'
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>$('offline').textContent='✓ オフラインで使えます').catch(()=>{})
+function initShelf(){
+ const panel=$('books').closest('article')
+ panel.setAttribute('role','button');panel.tabIndex=0
+ panel.onclick=()=>go('shelf')
+ panel.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go('shelf')}}
+ $('older').onclick=()=>{shelfPage--;paintShelf()}
+ $('newer').onclick=()=>{shelfPage++;paintShelf()}
+}
+function friends(){
+ return [[5,'🐣','ひよこ'],[10,'🐰','うさぎ'],[20,'🐿️','りす'],[30,'🐻','くま'],[40,'🦊','きつね'],[50,'🏡','もりのおうち'],[60,'🦉','ふくろう'],[70,'🦌','しか'],[80,'🌈','にじ'],[90,'🦄','ユニコーン'],[100,'🏰','えほんのとしょかん']]
+}
+function milestone(n){
+ const offset=Math.floor((n-1)/100)*100
+ const f=friends().find(a=>a[0]===n-offset)
+ return f&&[n,f[1],f[2]]
+}
+function rowOfBooks(start,total,animate=false){
+ const colors=['#ed8067','#3eabb0','#ecb343','#9784ca','#da6689','#69ad7a','#518fd1','#ff9c56','#78b5ab','#cf5981']
+ const signs=['★','☾','♥','◆','✦','☀','♬','●','★','♥']
+ let html='<div class="plank">'
+ for(let i=0;i<10;i++){
+ const n=start+i,j=(i*7+Math.floor(start/10)*3)%10
+ html+=n<=total?'<span class="spine '+(animate&&n===total?'fly':'')+'" style="--paint:'+colors[j]+';height:'+(72+(j*11)%27)+'%">'+signs[j]+'</span>':'<span class="space"></span>'
+ }
+ return html+'</div>'
+}
+function paintShelf(){
+ const total=totalBooks(),last=Math.floor(Math.max(total-1,0)/50)
+ shelfPage=Math.max(0,Math.min(last,shelfPage))
+ const base=shelfPage*50
+ $('shelfTitle').textContent=(state.name?state.name+'さんの':'わたしの')+' ほんだな'
+ $('range').textContent=(base+1)+' 〜 '+(base+50)+' さつ'
+ $('older').disabled=!shelfPage;$('newer').disabled=shelfPage>=last
+ const next=friends().find(f=>f[0]>total%100)
+ $('forest').innerHTML='<strong>'+total+'</strong> さつ　<span>あと '+(next[0]-total%100)+' さつで '+next[1]+'</span>'
+ $('case').replaceChildren()
+ for(let r=0;r<5;r++){
+ const start=base+r*10+1,end=start+9,zone=document.createElement('div')
+ zone.className='level'
+ zone.innerHTML=rowOfBooks(start,total)+'<div class="pets"></div>'
+ for(const n of [start+4,end]){
+ const f=milestone(n);if(!f)continue
+ const button=document.createElement('button'),earned=n<=total
+ button.innerHTML='<span>'+(earned?f[1]:'？')+'</span>'+n+'さつ'
+ button.setAttribute('aria-label',n+'さつ '+(earned?f[2]:'あと'+(n-total)+'さつ'))
+ button.onclick=()=>earned?friendParty(f):toast('あと '+(n-total)+' さつで '+f[1])
+ zone.lastChild.append(button)
+ }
+ $('case').append(zone)
+ }
+}
+function friendParty([n,icon,name]){
+ show('<h2>'+n+'さつ おめでとう！</h2><div class="visitor">'+icon+'</div><h2>'+name+'</h2>'+rowOfBooks(Math.floor((n-1)/10)*10+1,n))
+ modal.className=n%100===0?'grand library':'library'
+}
+function bookParty(before,total,dayGift){
+ const latest=total%10<5?total-total%10:total-total%10+5
+ let f=milestone(latest)
+ if(!f)f=milestone(total-total%10)
+ if(!f||f[0]<=before)f=null
+ const title=total%10===0?'１だん そろったよ！':'ほんが ふえたよ！'
+ show('<h2>'+title+'</h2>'+rowOfBooks(Math.floor((total-1)/10)*10+1,total,true)+'<h3>ぜんぶで '+total+' さつ</h3>'+
+ (f?'<div class="visitor">'+f[1]+'</div><h2>'+f[2]+'</h2><p>'+f[0]+'さつ おめでとう！</p>':'')+'<button id="seeShelf" class="primary">📚 ほんだなを みる</button>')
+ modal.className=f&&f[0]%100===0?'grand library':'library'
+ if(dayGift!==null)$('close').textContent='つぎの たからばこ へ'
+ $('seeShelf').onclick=()=>{modal.close();go('shelf')}
+ modal.addEventListener('close',function onPartyClose(){
+ if(modal.open)return
+ modal.removeEventListener('close',onPartyClose)
+ clearTimeout(bookTimer)
+ if(dayGift!==null&&state.awards[dayGift]&&!modal.open)gift(dayGift)
+ })
+ if(!f&&dayGift===null&&total%10!==0)bookTimer=setTimeout(()=>modal.close(),1900)
+}
